@@ -8,26 +8,44 @@ It keeps a **local code index** of each repository: symbols, call graph, import 
 - **Incremental:** on new pushes, only the commits since the last review are reviewed. Re-indexing on `push` to the default branch only re-embeds files whose git blob changed.
 - **Native GitHub UX:** you get one combined review with a summary, a risk score and line-anchored comments with one-click ```` ```suggestion ```` blocks. You can @mention the bot in any thread to ask follow-ups.
 
+A 19-slide design and implementation presentation (architecture, workflows, data model, verification) with speaker notes is in [docs/AI-PR-Reviewer.pptx](docs/AI-PR-Reviewer.pptx).
+
+---
+
+## Project status
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` (strict TypeScript, `src` + `test`) | ✅ clean |
+| `npm test` (vitest) | ✅ 52 / 52 passing, including end-to-end index → review → incremental review |
+| `npm run build` | ✅ |
+| Live boot | ✅ authenticates the GitHub App, loads sqlite-vec, accepts signed webhooks (`202`), rejects forged ones (`401`), protects the admin API |
+| `docker build` | ✅ image builds; native modules (better-sqlite3, sqlite-vec) load inside the container |
+| Gemini key check | ✅ `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-embedding-001` resolve |
+
+Works on Windows, macOS and Linux with Node.js 20.11–24. `better-sqlite3` is pinned to `^12.11.1` because it ships prebuilt binaries for all three platforms, so `npm install` needs no C++ compiler (13.x dropped the Windows prebuilds and would require Visual Studio).
+
 ---
 
 ## Contents
 
-1. [How it works](#how-it-works)
-2. [Setup](#setup-step-by-step)
+1. [Project status](#project-status)
+2. [How it works](#how-it-works)
+3. [Setup](#setup-step-by-step)
    1. [Get a free Gemini API key](#1-get-a-free-gemini-api-key)
    2. [Create a smee.io channel](#2-create-a-smeeio-channel-for-local-testing)
    3. [Create the GitHub App](#3-create-the-github-app)
    4. [Install the app on a repository](#4-install-the-app-on-a-repository)
    5. [Configure and run](#5-configure-and-run)
    6. [Try it](#6-try-it)
-3. [Commands and repository customisation](#commands-and-repository-customisation)
-4. [Configuration reference](#configuration-reference)
-5. [Free-tier tuning](#free-tier-tuning)
-6. [Production deployment](#production-deployment)
-7. [Security model](#security-model)
-8. [Troubleshooting](#troubleshooting)
-9. [Project layout](#project-layout)
-10. [Development](#development)
+4. [Commands and repository customisation](#commands-and-repository-customisation)
+5. [Configuration reference](#configuration-reference)
+6. [Free-tier tuning](#free-tier-tuning)
+7. [Production deployment](#production-deployment)
+8. [Security model](#security-model)
+9. [Troubleshooting](#troubleshooting)
+10. [Project layout](#project-layout)
+11. [Development](#development)
 
 ---
 
@@ -84,8 +102,19 @@ Error handling:
 ```bash
 git clone <this repo> ai-pr-reviewer && cd ai-pr-reviewer
 npm install
-cp .env.example .env
+cp .env.example .env      # Windows PowerShell: Copy-Item .env.example .env
 ```
+
+> **Edit `.env`, not `.env.example`.** The server only reads `.env`, which is git-ignored. `.env.example` is the committed template, so real keys put there would end up in git.
+
+You need four values in `.env`. Here is where each one comes from:
+
+| Variable | Where you get it | Step |
+|---|---|---|
+| `GEMINI_API_KEY` | Google AI Studio → **Create API key** | [1](#1-get-a-free-gemini-api-key) |
+| `GITHUB_WEBHOOK_SECRET` | Nowhere: you invent it (any long random string) and paste the same value into the GitHub App | [3](#3-create-the-github-app) |
+| `GITHUB_APP_ID` | The number labelled **App ID** on your GitHub App's page | [3](#3-create-the-github-app) |
+| `GITHUB_PRIVATE_KEY_PATH` | Path to the `.pem` file from **Generate a private key** on the same page | [3](#3-create-the-github-app) |
 
 ### 1. Get a free Gemini API key
 
@@ -112,7 +141,11 @@ GitHub needs a public URL to deliver webhooks to. [smee.io](https://smee.io) rel
    - **Homepage URL:** anything, e.g. your repo URL.
    - **Webhook → Active:** ✅
    - **Webhook URL:** your smee URL from step 2. In production, use `https://your-host/api/github/webhooks`.
-   - **Webhook secret:** a random string, e.g. `openssl rand -hex 32`. Put the same value in `.env` as `GITHUB_WEBHOOK_SECRET`.
+   - **Webhook secret:** a random string you generate yourself. Put the same value in `.env` as `GITHUB_WEBHOOK_SECRET`. Either command works:
+     ```bash
+     openssl rand -hex 32
+     node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # works on Windows too
+     ```
 3. **Repository permissions:**
 
    | Permission | Access | Why |
@@ -125,8 +158,8 @@ GitHub needs a public URL to deliver webhooks to. [smee.io](https://smee.io) rel
 4. **Subscribe to events:** ✅ Pull request, ✅ Pull request review comment, ✅ Issue comment, ✅ Push. Installation events are always delivered.
 5. **Where can this GitHub App be installed?** "Only on this account" is fine.
 6. Click **Create GitHub App**. On the app page:
-   - Copy the **App ID** into `.env` as `GITHUB_APP_ID`.
-   - Scroll to **Private keys → Generate a private key**. A `.pem` file downloads. Move it into the project folder (it's git-ignored) and set `GITHUB_PRIVATE_KEY_PATH=./<file>.pem`. Alternatively, paste it inline as `GITHUB_PRIVATE_KEY` with `\n` escapes.
+   - Copy the **App ID** into `.env` as `GITHUB_APP_ID`. It's a plain number near the top of the page (e.g. `1234567`). Don't use the **Client ID** (`Iv23li…`) shown below it.
+   - Scroll to **Private keys → Generate a private key**. A `.pem` file such as `acme-ai-reviewer.2026-12-07.private-key.pem` downloads. Move it into the project folder (`*.pem` is git-ignored). Then either rename it to `ai-pr-reviewer.private-key.pem`, which matches the default in `.env.example`, or set `GITHUB_PRIVATE_KEY_PATH=./<file>.pem`. Alternatively, paste it inline as `GITHUB_PRIVATE_KEY` with `\n` escapes.
    - Under **General → Webhook**, set the content type to `application/json` (form-encoded also works).
 
 ### 4. Install the app on a repository
@@ -222,6 +255,7 @@ All settings are environment variables. `.env` is loaded automatically, and ever
 | `INDEX_WAIT_TIMEOUT_MS` | `600000` | A PR arriving before the first index waits this long, then reviews with diff-only context |
 | `JOB_CONCURRENCY` | `2` | Global concurrent jobs. Jobs for the same PR or repo never overlap |
 | `ADMIN_API_TOKEN` | unset | Enables `POST /index` and `GET /index/:owner/:repo` |
+| `GITHUB_API_URL` | `https://api.github.com` | REST API base URL for GitHub Enterprise Server (e.g. `https://ghe.example.com/api/v3`) |
 | `DATA_DIR` | `./data` | SQLite database (`reviewer.db`) and temporary tarball extractions |
 
 ---
@@ -282,8 +316,10 @@ docker run -d --name ai-pr-reviewer -p 3000:3000 --env-file .env \
 
 | Symptom | Fix |
 |---|---|
-| `Invalid configuration` at startup | The message lists each missing or invalid variable. |
-| `Could not resolve GitHub App slug` | Wrong `GITHUB_APP_ID`, or the private key doesn't belong to that app. |
+| `npm install` fails with `gyp ERR! … Could not find any Visual Studio installation` | `better-sqlite3` found no prebuilt binary and tried to compile. Keep it on `^12.11.1` (as in `package.json`) and use Node.js 20, 22 or 24. Run `npm install` again after deleting `node_modules`. |
+| `Invalid configuration` at startup | The message lists each missing or invalid variable. Make sure you edited `.env`, not `.env.example`. |
+| `ENOENT … private-key.pem` | The `.pem` file isn't where `GITHUB_PRIVATE_KEY_PATH` points. Move it into the project folder or fix the path. |
+| `Could not resolve GitHub App slug` | Wrong `GITHUB_APP_ID` (you may have copied the Client ID), or the private key doesn't belong to that app. |
 | `Gemini model "…" could not be resolved` | The model id isn't available for your key. Copy a current id from AI Studio. |
 | Webhooks show `401 invalid signature` | `GITHUB_WEBHOOK_SECRET` doesn't match the app's secret. With smee, make sure the relay targets the exact `WEBHOOK_PATH`. |
 | No review on a PR | Check the server logs: drafts, the `skip-ai-review` label and lockfile-only diffs are skipped by design. Comment `@bot review` to force one. |
@@ -296,6 +332,8 @@ docker run -d --name ai-pr-reviewer -p 3000:3000 --env-file .env \
 ## Project layout
 
 ```
+docs/
+  AI-PR-Reviewer.pptx       design and implementation presentation (19 slides, speaker notes)
 src/
   index.ts                  Express webhook server, signature verification, event router, admin API, bootstrap
   config.ts                 zod-validated environment config
