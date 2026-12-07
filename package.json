@@ -1,0 +1,40 @@
+{
+  "name": "ai-pr-reviewer",
+  "version": "1.0.0",
+  "description": "Self-hosted AI pull request reviewer: GitHub App + local code index (SQLite/sqlite-vec) + Gemini free tier.",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "ignore": "^7.0.17",
+    "octokit": "^5.0.7",
+    "pino": "^10.4.0",
+    "sqlite-vec": "^0.1.9",
+    "tar": "^8.1.4",
+    "typescript": "~6.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "pino-pretty": "^13.2.0",
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2"
+  }
+}
